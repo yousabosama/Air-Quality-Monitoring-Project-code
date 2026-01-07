@@ -1,0 +1,112 @@
+#include <WiFi.h>
+#include <PubSubClient.h>
+#include <DHT.h>
+
+/* ================= Pins ================= */
+#define DHTPIN 15
+#define DHTTYPE DHT22
+#define MQ135_PIN 35   // Analog pin after voltage divider
+
+/* ================= WiFi ================= */
+const char* ssid = "My Home"; //my wifi name 
+const char* password = "Str3_YousTina"; //wifi password
+// can change any time
+
+/* ================= MQTT ================= */
+const char* mqttServer = "broker.hivemq.com";
+const int mqttPort = 1883;
+
+/* MQTT Topics */
+const char* tempTopic   = "airquality/temp";
+const char* humTopic    = "airquality/hum";
+const char* gasTopic    = "airquality/gas";
+const char* statusTopic = "airquality/status";
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+DHT dht(DHTPIN, DHTTYPE);
+
+/* ================= Threshold ================= */
+const int GAS_THRESHOLD = 1800;   // adjust during testing
+
+/* ================= Functions ================= */
+
+void connectWiFi() {
+  WiFi.begin(ssid, password);
+  Serial.print("Connecting to WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\nWiFi Connected");
+}
+
+void connectMQTT() {
+  while (!client.connected()) {
+    Serial.print("Connecting to MQTT...");
+    if (client.connect("ESP32_AirQuality_Hardware")) {
+      Serial.println("Connected");
+    } else {
+      Serial.print("Failed, rc=");
+      Serial.print(client.state());
+      delay(2000);
+    }
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  dht.begin();
+
+  connectWiFi();
+  client.setServer(mqttServer, mqttPort);
+  connectMQTT();
+}
+
+void loop() {
+  if (!client.connected()) {
+    connectMQTT();
+  }
+  client.loop();
+
+  /* ===== Read Sensors ===== */
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+  int gasValue = analogRead(MQ135_PIN);
+
+  /* ===== Validate DHT ===== */
+  if (isnan(temperature) || isnan(humidity)) {
+    Serial.println("Failed to read from DHT sensor!");
+    return;
+  }
+
+  /* ===== Publish MQTT ===== */
+  client.publish(tempTopic, String(temperature).c_str());
+  client.publish(humTopic, String(humidity).c_str());
+  client.publish(gasTopic, String(gasValue).c_str());
+  client.publish(statusTopic, "Air Quality Normal");
+
+  /* ===== Air Quality Logic ===== */
+  if (gasValue > GAS_THRESHOLD) {
+    client.publish(statusTopic, "Warning: Poor Air Quality");
+  } else {
+    client.publish(statusTopic, "Air Quality Normal");
+  }
+
+  /* ===== Serial Monitor ===== */
+  Serial.println("------- Air Quality Data -------");
+  Serial.print("Temperature: ");
+  Serial.print(temperature);
+  Serial.println(" °C");
+
+  Serial.print("Humidity: ");
+  Serial.print(humidity);
+  Serial.println(" %");
+
+  Serial.print("Gas Value (MQ-135): ");
+  Serial.println(gasValue);
+
+  Serial.println("--------------------------------");
+
+  delay(2000);
+}
